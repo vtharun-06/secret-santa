@@ -176,11 +176,15 @@ let boUrl;
 await check("Bo joins via group link (mobile) and sees 'not drawn yet'", async () => {
   await bo.goto(joinUrl, { waitUntil: "networkidle0" });
   await shot(bo, "06-join-mobile");
+  assert(!(await text(bo)).includes("Start a draw"), "join page shows 'Start a draw'");
   await clickText(bo, "Bo");
   await clickText(bo, "Yes, I'm Bo");
   await bo.waitForFunction(() => location.pathname.startsWith("/me/"));
   boUrl = bo.url();
   await waitText(bo, "Names haven't been drawn yet");
+  const t = await text(bo);
+  assert(!t.includes("Start a draw") && !t.includes("Draw names now"), "a participant can see a way to start a draw");
+  assert(!(await bo.$('header a[href="/"]')), "participant header should not link to the start page");
 });
 
 await check("Bo adds wish list items (bad link refused)", async () => {

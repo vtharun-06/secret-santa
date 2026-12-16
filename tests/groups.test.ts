@@ -205,6 +205,17 @@ describe("participants and links", () => {
     }
   });
 
+  it("only the organiser can draw: personal and invite links can't", async () => {
+    const t = await makeGroup();
+    const g = await raw(t);
+    for (const p of g.participants) {
+      await expectError(adminAction(p.token, { action: "draw" }), "not_found");
+      await expectError(adminAction(p.token, { action: "redraw" }), "not_found");
+    }
+    await expectError(adminAction(g.inviteCode, { action: "draw" }), "not_found");
+    expect((await raw(t)).status).toBe("open");
+  });
+
   it("organizer's personal page links back to the admin page; others' don't", async () => {
     const t = await makeGroup();
     const g = await raw(t);

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { Header } from "@/components/header";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -12,12 +12,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en-IN">
       <body>
-        <header className="topbar">
-          <Link href="/" className="brand">
-            <span className="brand-mark" aria-hidden>✶</span> Gift Draw
-          </Link>
-          <Link href="/new" className="btn small">Start a draw</Link>
-        </header>
+        <Header />
         <main className="container">{children}</main>
         <footer className="site">No accounts, no ads. Keep your links safe: they are your key to your group.</footer>
       </body>
