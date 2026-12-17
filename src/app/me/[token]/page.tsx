@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CopyButton, GroupFacts, Toast } from "@/components/ui";
 import type { MeView, WishItem } from "@/lib/groups";
-import { giftsFor } from "@/lib/gifts";
+import { giftPhoto, giftsFor } from "@/lib/gifts";
 import { ApiError, absoluteUrl, api, forgetLink, inr, saveLink } from "@/lib/client";
 
 export default function MePage() {
@@ -332,7 +332,7 @@ function GiftIdeas({ budget, have, onAdd, disabled }: { budget: number | null; h
       <div className="gift-grid">
         {ideas.map((g) => (
           <div key={g.name} className="gift">
-            <div className={`gift-pic tone${g.tone}`} aria-hidden>{g.emoji}</div>
+            <GiftPic name={g.name} emoji={g.emoji} tone={g.tone} />
             <strong>{g.name}</strong>
             <span className="muted">{inr(g.price)} · {g.tag}</span>
             <button type="button" className="btn small secondary" disabled={disabled || have.includes(g.name)} onClick={() => onAdd(g.name)}>
@@ -341,6 +341,20 @@ function GiftIdeas({ budget, have, onAdd, disabled }: { budget: number | null; h
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+function GiftPic({ name, emoji, tone }: { name: string; emoji: string; tone: number }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    giftPhoto(name).then((u) => live && setSrc(u));
+    return () => { live = false; };
+  }, [name]);
+  return (
+    <div className={`gift-pic tone${tone}`} aria-hidden={!src}>
+      {src ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={src} alt={name} loading="lazy" onError={() => setSrc(null)} /> : emoji}
     </div>
   );
 }
