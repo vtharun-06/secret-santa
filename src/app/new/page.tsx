@@ -3,11 +3,11 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ExclusionsEditor } from "@/components/exclusions";
 import { Exclusions, MAX_NAME_LENGTH, MAX_PARTICIPANTS, MIN_PARTICIPANTS, isFeasible, nameKey, normalizeName, validateNames } from "@/lib/draw";
-import { api, formatDate, inr, saveLink } from "@/lib/client";
+import { api, formatDate, inr, saveLink, setAdminSession } from "@/lib/client";
 
 const OCCASIONS = ["Secret Santa", "Christmas", "New Year's Eve", "Diwali", "Office party", "Birthday", "Other"];
 const BUDGETS = [300, 500, 1000, 1500, 2000];
-const STEPS = ["You", "Names", "Exclusions", "Occasion", "Date", "Budget", "Message", "Review"];
+const STEPS = ["You", "Names", "Exclusions", "Occasion", "Date", "Budget", "Message & PIN", "Review"];
 
 function upcomingDates(): { iso: string; label: string }[] {
   const now = new Date();
@@ -48,6 +48,7 @@ export default function NewGroup() {
   const [budgetChoice, setBudgetChoice] = useState<string | null>(null); // number | "none" | "other"
   const [otherBudget, setOtherBudget] = useState("");
   const [message, setMessage] = useState("");
+  const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const dates = useMemo(upcomingDates, []);
@@ -111,6 +112,7 @@ export default function NewGroup() {
         return null;
       case 6:
         if (message.length > 500) return "The message can be at most 500 characters.";
+        if (!/^\d{4,8}$/.test(pin)) return "Choose an organiser PIN of 4 to 8 digits.";
         return null;
       default:
         return null;
@@ -136,7 +138,7 @@ export default function NewGroup() {
       if (useExclusions) {
         for (const p of people) byName[p.name] = (cleanExcludes[p.id] ?? []).map((r) => people.find((x) => x.id === r)!.name);
       }
-      const res = await api<{ adminToken: string }>("/api/groups", {
+      const res = await api<{ adminToken: string; adminSession: string }>("/api/groups", {
         body: {
           organizerName,
           includeOrganizer: includeMe,
@@ -147,8 +149,10 @@ export default function NewGroup() {
           date,
           budget,
           message,
+          pin,
         },
       });
+      setAdminSession(res.adminToken, res.adminSession);
       saveLink({ kind: "admin", token: res.adminToken, groupName: groupName || "My group" });
       router.push(`/admin/${res.adminToken}?created=1`);
     } catch (e) {
@@ -313,6 +317,9 @@ export default function NewGroup() {
             <label className="field" htmlFor="msg">A message for the group (optional)</label>
             <textarea id="msg" className="input" rows={4} maxLength={500} value={message} placeholder="e.g. We'll swap gifts after lunch on Friday!" onChange={(e) => setMessage(e.target.value)} />
             <div className="hint">{message.length}/500</div>
+            <label className="field" htmlFor="pin" style={{ marginTop: 16 }}>Organiser PIN (4 to 8 digits)</label>
+            <input id="pin" className="input" inputMode="numeric" autoComplete="off" maxLength={8} value={pin} placeholder="e.g. 4821" onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} />
+            <div className="hint">You&apos;ll need this PIN to open the organiser page, so nobody else can change the group.</div>
           </>
         )}
 

@@ -4,7 +4,8 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CopyButton, GroupFacts, Toast } from "@/components/ui";
 import type { MeView, WishItem } from "@/lib/groups";
-import { ApiError, absoluteUrl, api, forgetLink, saveLink } from "@/lib/client";
+import { giftsFor } from "@/lib/gifts";
+import { ApiError, absoluteUrl, api, forgetLink, inr, saveLink } from "@/lib/client";
 
 export default function MePage() {
   const { token } = useParams<{ token: string }>();
@@ -179,7 +180,7 @@ export default function MePage() {
         </section>
       )}
 
-      <WishlistEditor items={me.wishlist} onSave={(items) => act({ action: "setWishlist", items }, "Wish list saved.")} />
+      <WishlistEditor budget={group.budget} items={me.wishlist} onSave={(items) => act({ action: "setWishlist", items }, "Wish list saved.")} />
 
       <Toast message={toast} onDone={() => setToast(null)} />
     </div>
@@ -249,7 +250,7 @@ function AnswerItem({ q, onAnswer }: { q: { id: string; text: string; answer: st
   );
 }
 
-function WishlistEditor({ items, onSave }: { items: WishItem[]; onSave: (items: { id?: string; text: string; url: string | null }[]) => Promise<boolean> }) {
+function WishlistEditor({ budget, items, onSave }: { budget: number | null; items: WishItem[]; onSave: (items: { id?: string; text: string; url: string | null }[]) => Promise<boolean> }) {
   const [rows, setRows] = useState(items.map((i) => ({ ...i, url: i.url ?? "" })));
   const [dirty, setDirty] = useState(false);
   const [text, setText] = useState("");
@@ -289,6 +290,7 @@ function WishlistEditor({ items, onSave }: { items: WishItem[]; onSave: (items: 
       ) : (
         <p className="muted">Nothing yet. Add a few ideas!</p>
       )}
+      <GiftIdeas budget={budget} have={rows.map((r) => r.text)} onAdd={(t) => save([...rows, { id: Math.random().toString(36).slice(2, 10), text: t, url: "" }])} disabled={rows.length >= 30} />
       <form
         className="stack"
         style={{ marginTop: 10 }}
@@ -310,5 +312,35 @@ function WishlistEditor({ items, onSave }: { items: WishItem[]; onSave: (items: 
         </div>
       </form>
     </section>
+  );
+}
+
+function GiftIdeas({ budget, have, onAdd, disabled }: { budget: number | null; have: string[]; onAdd: (t: string) => void; disabled: boolean }) {
+  const [custom, setCustom] = useState<number | null>(null);
+  const cap = budget ?? custom;
+  const ideas = giftsFor(cap);
+  return (
+    <div className="gifts" data-testid="gift-ideas">
+      <h3>🎁 Gift ideas{cap ? ` around ${inr(cap)}` : ""}</h3>
+      {!budget && (
+        <div className="row" style={{ marginBottom: 8 }}>
+          {[500, 1000, 2000, 5000].map((b) => (
+            <button key={b} type="button" className={`chip${custom === b ? " on" : ""}`} onClick={() => setCustom(custom === b ? null : b)}>up to {inr(b)}</button>
+          ))}
+        </div>
+      )}
+      <div className="gift-grid">
+        {ideas.map((g) => (
+          <div key={g.name} className="gift">
+            <div className={`gift-pic tone${g.tone}`} aria-hidden>{g.emoji}</div>
+            <strong>{g.name}</strong>
+            <span className="muted">{inr(g.price)} · {g.tag}</span>
+            <button type="button" className="btn small secondary" disabled={disabled || have.includes(g.name)} onClick={() => onAdd(g.name)}>
+              {have.includes(g.name) ? "Added ✓" : "Add to wish list"}
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

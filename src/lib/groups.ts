@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { getRedis, keyPrefix } from "./redis";
 import {
   Assignment,
@@ -79,6 +79,10 @@ export interface Group {
   questions: Question[];
   createdAt: number;
   updatedAt: number;
+  /** scrypt hash of the organiser PIN ("salt:hash", hex). null only for groups made before PINs existed. */
+  pinHash?: string | null;
+  pinFails?: number;
+  pinLockedUntil?: number | null;
 }
 
 type TokenRef =
@@ -329,11 +333,15 @@ export interface CreateInput {
   date?: unknown;
   budget?: unknown;
   message?: unknown;
-  previousFromAdminToken?: unknown;
+  pin?: unknown;
 }
 
-export async function createGroup(input: CreateInput): Promise<{ adminToken: string; groupId: string }> {
+export async function createGroup(
+  input: CreateInput,
+  internal: { previousFromAdminToken?: string; pinHash?: string | null } = {},
+): Promise<{ adminToken: string; groupId: string; adminSession: string }> {
   const organizerName = cleanName(input.organizerName);
+  const pinHash = internal.pinHash ?? hashPin(cleanPin(input.pin));
   const includeOrganizer = input.includeOrganizer !== false;
   if (input.names !== undefined && !Array.isArray(input.names)) throw new AppError(400, "invalid_names", "Invalid names.");
   const others = ((input.names as unknown[]) ?? []).filter((n) => typeof n === "string" && normalizeName(n) !== "") as string[];
@@ -372,6 +380,9 @@ export async function createGroup(input: CreateInput): Promise<{ adminToken: str
     questions: [],
     createdAt: now,
     updatedAt: now,
+    pinHash,
+    pinFails: 0,
+    pinLockedUntil: null,
   };
   for (const p of g.participants) g.excludes[p.id] = [];
 
@@ -394,8 +405,8 @@ export async function createGroup(input: CreateInput): Promise<{ adminToken: str
     }
   }
 
-  if (input.previousFromAdminToken) {
-    const prev = await loadGroup((await resolveToken(String(input.previousFromAdminToken), "admin")).groupId);
+  if (internal.previousFromAdminToken) {
+    const prev = await loadGroup((await resolveToken(internal.previousFromAdminToken, "admin")).groupId);
     g.previous = mapPrevious(prev, g);
   }
 
@@ -407,7 +418,96 @@ export async function createGroup(input: CreateInput): Promise<{ adminToken: str
     multi.set(tKey(p.token), JSON.stringify({ kind: "participant", groupId: g.id, participantId: p.id } satisfies TokenRef), "EX", TTL_SECONDS);
   }
   await multi.exec();
-  return { adminToken: g.adminToken, groupId: g.id };
+  return { adminToken: g.adminToken, groupId: g.id, adminSession: await newAdminSession(g.id) };
+}
+
+// ---------- organiser PIN ----------
+
+export const PIN_MAX_FAILS = 5;
+export const PIN_LOCK_MS = 10 * 60 * 1000;
+const SESSION_TTL_SECONDS = 30 * 24 * 3600;
+const sKey = (s: string) => `${keyPrefix()}adminsess:${s}`;
+
+function cleanPin(raw: unknown): string {
+  const pin = typeof raw === "number" ? String(raw) : raw;
+  if (typeof pin !== "string" || !/^\d{4,8}$/.test(pin)) {
+    throw new AppError(400, "invalid_pin", "The PIN must be 4 to 8 digits.");
+  }
+  return pin;
+}
+
+function hashPin(pin: string): string {
+  const salt = randomBytes(16);
+  return `${salt.toString("hex")}:${scryptSync(pin, salt, 32).toString("hex")}`;
+}
+
+function pinMatches(pin: string, stored: string): boolean {
+  const [saltHex, hashHex] = stored.split(":");
+  const expected = Buffer.from(hashHex, "hex");
+  const actual = scryptSync(pin, Buffer.from(saltHex, "hex"), expected.length);
+  return timingSafeEqual(actual, expected);
+}
+
+async function newAdminSession(groupId: string): Promise<string> {
+  const s = newToken(24);
+  await getRedis().set(sKey(s), groupId, "EX", SESSION_TTL_SECONDS);
+  return s;
+}
+
+/** Resolves the admin link and checks the PIN session. Throws 401 when the PIN is needed. */
+async function requireAdmin(token: string, session: string | null | undefined): Promise<{ groupId: string }> {
+  const ref = await resolveToken(token, "admin");
+  if (session && session.length <= 64 && /^[A-Za-z0-9_-]+$/.test(session)) {
+    const gid = await getRedis().get(sKey(session));
+    if (gid === ref.groupId) return ref;
+  }
+  const g = await loadGroup(ref.groupId);
+  if (!g.pinHash) throw new AppError(401, "pin_not_set", "Set an organiser PIN to protect this page.");
+  throw new AppError(401, "pin_required", "Enter the organiser PIN.");
+}
+
+export interface AdminGate {
+  groupName: string;
+  hasPin: boolean;
+  lockedForSeconds: number;
+}
+
+/** What the PIN screen needs, without revealing anything else about the group. */
+export async function getAdminGate(token: string): Promise<AdminGate> {
+  const g = await loadGroup((await resolveToken(token, "admin")).groupId);
+  const locked = g.pinLockedUntil && g.pinLockedUntil > Date.now() ? Math.ceil((g.pinLockedUntil - Date.now()) / 1000) : 0;
+  return { groupName: g.name, hasPin: !!g.pinHash, lockedForSeconds: locked };
+}
+
+/** Check the PIN (or set it for an old group that has none) and start an organiser session. */
+export async function unlockAdmin(token: string, body: { pin?: unknown }): Promise<{ adminSession: string }> {
+  const ref = await resolveToken(token, "admin");
+  const pin = cleanPin(body?.pin);
+  const { result } = await mutate(ref.groupId, (g) => {
+    const now = Date.now();
+    if (!g.pinHash) {
+      g.pinHash = hashPin(pin);
+      return "ok" as const;
+    }
+    if (g.pinLockedUntil && g.pinLockedUntil > now) return "locked" as const;
+    if (pinMatches(pin, g.pinHash)) {
+      g.pinFails = 0;
+      g.pinLockedUntil = null;
+      return "ok" as const;
+    }
+    g.pinFails = (g.pinFails ?? 0) + 1;
+    if (g.pinFails >= PIN_MAX_FAILS) {
+      g.pinFails = 0;
+      g.pinLockedUntil = now + PIN_LOCK_MS;
+      return "locked" as const;
+    }
+    return { wrong: PIN_MAX_FAILS - g.pinFails };
+  });
+  if (result === "locked") throw new AppError(429, "pin_locked", "Too many wrong PINs. Try again in 10 minutes.");
+  if (result !== "ok") {
+    throw new AppError(401, "wrong_pin", `Wrong PIN. ${result.wrong} ${result.wrong === 1 ? "try" : "tries"} left before a 10-minute lock.`);
+  }
+  return { adminSession: await newAdminSession(ref.groupId) };
 }
 
 /** Carry last year's pairs over by matching names. */
@@ -512,8 +612,8 @@ export function toAdminView(g: Group): AdminView {
   };
 }
 
-export async function getAdmin(token: string): Promise<AdminView> {
-  const ref = await resolveToken(token, "admin");
+export async function getAdmin(token: string, session: string | null | undefined): Promise<AdminView> {
+  const ref = await requireAdmin(token, session);
   return toAdminView(await loadGroup(ref.groupId));
 }
 
@@ -525,16 +625,18 @@ export type AdminAction =
   | { action: "setExclusions"; excludes: unknown }
   | { action: "draw"; revealInSeconds?: unknown }
   | { action: "redraw"; revealInSeconds?: unknown }
-  | { action: "copyForNextTime" };
+  | { action: "copyForNextTime" }
+  | { action: "changePin"; pin: unknown };
 
 export interface AdminActionResult {
   view: AdminView;
   changedNames?: string[];
   newAdminToken?: string;
+  newAdminSession?: string;
 }
 
-export async function adminAction(token: string, body: AdminAction): Promise<AdminActionResult> {
-  const ref = await resolveToken(token, "admin");
+export async function adminAction(token: string, session: string | null | undefined, body: AdminAction): Promise<AdminActionResult> {
+  const ref = await requireAdmin(token, session);
   if (!body || typeof body !== "object") throw new AppError(400, "invalid", "Invalid request.");
 
   if (body.action === "copyForNextTime") {
@@ -551,15 +653,20 @@ export async function adminAction(token: string, body: AdminAction): Promise<Adm
       name: g.name.replace(/\b(20\d\d)\b/, (y) => String(Number(y) + 1)),
       budget: g.budget,
       message: g.message,
-      previousFromAdminToken: token,
-    });
-    return { view: toAdminView(g), newAdminToken: created.adminToken };
+    }, { previousFromAdminToken: token, pinHash: g.pinHash ?? null });
+    return { view: toAdminView(g), newAdminToken: created.adminToken, newAdminSession: created.adminSession };
   }
 
   const newTokens: Participant[] = [];
   const removedTokens: string[] = [];
   const { group, result } = await mutate(ref.groupId, (g): string[] => {
     switch (body.action) {
+      case "changePin": {
+        g.pinHash = hashPin(cleanPin(body.pin));
+        g.pinFails = 0;
+        g.pinLockedUntil = null;
+        return [];
+      }
       case "updateDetails": {
         if (body.name !== undefined) g.name = cleanText(body.name, LIMITS.groupName, "group name", true);
         if (body.occasion !== undefined) g.occasion = cleanOccasion(body.occasion);
@@ -650,8 +757,8 @@ export async function adminAction(token: string, body: AdminAction): Promise<Adm
   return { view: toAdminView(group), changedNames };
 }
 
-export async function deleteGroup(token: string): Promise<void> {
-  const ref = await resolveToken(token, "admin");
+export async function deleteGroup(token: string, session: string | null | undefined): Promise<void> {
+  const ref = await requireAdmin(token, session);
   const g = await loadGroup(ref.groupId);
   await getRedis().del(gKey(g.id), tKey(g.adminToken), tKey(g.inviteCode), ...g.participants.map((p) => tKey(p.token)));
 }

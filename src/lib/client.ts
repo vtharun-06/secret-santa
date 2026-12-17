@@ -6,12 +6,25 @@ export class ApiError extends Error {
   }
 }
 
+const SESS = "ss-admin-session:";
+export const getAdminSession = (token: string): string | null => {
+  try { return localStorage.getItem(SESS + token); } catch { return null; }
+};
+export const setAdminSession = (token: string, session: string) => {
+  try { localStorage.setItem(SESS + token, session); } catch {}
+};
+
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
   let res: Response;
+  const m = /^\/api\/admin\/([^/?]+)/.exec(path);
+  const sess = m ? getAdminSession(m[1]) : null;
   try {
     res = await fetch(path, {
       method: init?.method ?? (init?.body !== undefined ? "POST" : "GET"),
-      headers: init?.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      headers: {
+        ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(sess ? { "x-admin-session": sess } : {}),
+      },
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
       cache: "no-store",
     });

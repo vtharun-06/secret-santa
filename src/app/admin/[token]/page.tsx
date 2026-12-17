@@ -5,7 +5,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { ExclusionsEditor } from "@/components/exclusions";
 import { CopyButton, Dialog, GroupFacts, Toast } from "@/components/ui";
 import type { AdminActionResult, AdminView } from "@/lib/groups";
-import { ApiError, absoluteUrl, api, forgetLink, inr, saveLink, whatsappUrl } from "@/lib/client";
+import { ApiError, absoluteUrl, api, forgetLink, inr, saveLink, setAdminSession, whatsappUrl } from "@/lib/client";
 
 const OCCASIONS = ["Secret Santa", "Christmas", "New Year's Eve", "Diwali", "Office party", "Birthday", "Other"];
 
@@ -22,6 +22,9 @@ function Admin() {
   const router = useRouter();
   const created = useSearchParams().get("created") === "1";
   const [view, setView] = useState<AdminView | null>(null);
+  const [gate, setGate] = useState<null | "pin_required" | "pin_not_set">(null);
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -37,8 +40,13 @@ function Admin() {
     try {
       const v = await api<AdminView>(`/api/admin/${token}`);
       setView(v);
+      setGate(null);
       saveLink({ kind: "admin", token, groupName: v.group.name });
     } catch (e) {
+      if (e instanceof ApiError && (e.code === "pin_required" || e.code === "pin_not_set")) {
+        setGate(e.code);
+        return;
+      }
       if (e instanceof ApiError && e.status === 404) forgetLink(token);
       setLoadError((e as Error).message);
     }
@@ -71,6 +79,33 @@ function Admin() {
     const changed = (r.changedNames ?? []).filter(Boolean);
     return changed.length ? `Updated. These people now have a different name to buy for: ${changed.join(", ")}. They'll see it next time they open their link.` : "Saved.";
   };
+
+  async function unlock(e: React.FormEvent) {
+    e.preventDefault();
+    setPinError(null);
+    try {
+      const r = await api<{ adminSession: string }>(`/api/admin/${token}`, { body: { action: "unlock", pin: pinInput } });
+      setAdminSession(token, r.adminSession);
+      setPinInput("");
+      await load();
+    } catch (err) {
+      setPinError((err as Error).message);
+    }
+  }
+
+  if (gate) {
+    return (
+      <form className="narrow card" onSubmit={unlock}>
+        <h2>🔒 Organiser PIN</h2>
+        <p className="muted">
+          {gate === "pin_not_set" ? "This group has no PIN yet. Choose one (4 to 8 digits) to protect the organiser page." : "Enter the PIN you chose when you created this group."}
+        </p>
+        <input className="input" inputMode="numeric" autoComplete="off" maxLength={8} autoFocus aria-label="Organiser PIN" value={pinInput} onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ""))} />
+        {pinError && <p className="error" role="alert">{pinError}</p>}
+        <button className="btn" type="submit" disabled={pinInput.length < 4}>{gate === "pin_not_set" ? "Set PIN and open" : "Unlock"}</button>
+      </form>
+    );
+  }
 
   if (loadError) {
     return (
@@ -247,6 +282,7 @@ function Admin() {
                   setBusy(true);
                   try {
                     const r = await api<AdminActionResult>(`/api/admin/${token}`, { body: { action: "copyForNextTime" } });
+                    if (r.newAdminSession) setAdminSession(r.newAdminToken!, r.newAdminSession);
                     router.push(`/admin/${r.newAdminToken}?created=1`);
                   } catch (e) {
                     setError((e as Error).message);

@@ -1,8 +1,20 @@
-import { adminAction, deleteGroup, getAdmin } from "@/lib/groups";
+import { adminAction, deleteGroup, getAdmin, getAdminGate, unlockAdmin } from "@/lib/groups";
 import { body, handle } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ token: string }> };
-export const GET = (_: Request, { params }: Ctx) => handle(async () => getAdmin((await params).token));
-export const POST = (req: Request, { params }: Ctx) => handle(async () => adminAction((await params).token, await body(req)));
-export const DELETE = (_: Request, { params }: Ctx) => handle(async () => deleteGroup((await params).token));
+const sess = (req: Request) => req.headers.get("x-admin-session");
+export const GET = (req: Request, { params }: Ctx) =>
+  handle(async () => {
+    const token = (await params).token;
+    if (new URL(req.url).searchParams.has("gate")) return getAdminGate(token);
+    return getAdmin(token, sess(req));
+  });
+export const POST = (req: Request, { params }: Ctx) =>
+  handle(async () => {
+    const token = (await params).token;
+    const b = await body(req);
+    if (b.action === "unlock") return unlockAdmin(token, { pin: String(b.pin ?? "") });
+    return adminAction(token, sess(req), b);
+  });
+export const DELETE = (req: Request, { params }: Ctx) => handle(async () => deleteGroup((await params).token, sess(req)));

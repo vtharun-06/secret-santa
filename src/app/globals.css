@@ -124,3 +124,36 @@ footer.site { text-align: center; color: var(--muted); font-size: 0.85rem; paddi
   .table .hide-sm { display: none; }
   .card { padding: 16px; }
 }
+
+/* ---- festive layer ---- */
+body {
+  background:
+    radial-gradient(circle at 10% 0%, rgba(179, 38, 62, 0.08), transparent 40%),
+    radial-gradient(circle at 90% 10%, rgba(29, 92, 67, 0.1), transparent 40%),
+    var(--bg);
+}
+body::before {
+  content: "";
+  position: fixed; inset: 0 0 auto 0; height: 8px; z-index: 50;
+  background: repeating-linear-gradient(45deg, var(--berry) 0 14px, #fff 14px 28px, var(--pine) 28px 42px, #fff 42px 56px);
+}
+.snow { position: fixed; inset: 0; pointer-events: none; z-index: 40; overflow: hidden; }
+.snow span { position: absolute; top: -20px; color: #fff; text-shadow: 0 0 4px rgba(29, 92, 67, 0.55); animation: fall linear infinite; }
+@keyframes fall { to { transform: translateY(110vh) rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .snow { display: none; } }
+h1, h2 { color: var(--pine-dark); }
+h1::after { content: " 🎄"; }
+.card { border-top: 3px solid var(--berry); }
+.card.tint { border-top-color: var(--gold); }
+.btn { box-shadow: 0 2px 0 rgba(0, 0, 0, 0.12); }
+
+.gifts { margin: 14px 0; padding: 14px; border-radius: var(--radius); background: var(--pine-soft); }
+.gifts h3 { margin: 0 0 10px; }
+.gift-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; max-height: 460px; overflow-y: auto; }
+.gift { background: #fff; border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); }
+.gift-pic { height: 84px; border-radius: 10px; display: grid; place-items: center; font-size: 46px; }
+.tone0 { background: linear-gradient(135deg, #fbe7ea, #f6c3cc); } .tone1 { background: linear-gradient(135deg, #e3f0e9, #b9dcc9); }
+.tone2 { background: linear-gradient(135deg, #fff3d6, #f3d48a); } .tone3 { background: linear-gradient(135deg, #e5ecff, #bccdf7); }
+.tone4 { background: linear-gradient(135deg, #f1e4ff, #d6b9f5); } .tone5 { background: linear-gradient(135deg, #ffe6d5, #f7bf9b); }
+.chip { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+.chip.on { background: var(--pine); color: #fff; border-color: var(--pine); }
